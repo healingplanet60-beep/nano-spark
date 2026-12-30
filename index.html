@@ -156,7 +156,7 @@ function profile() {
   show(header('Profile', home), pic, el('h2', {textContent: me.name || ''}),
     btn('Spark ID: ' + (me.username || '') + '  ⧉', () => navigator.clipboard.writeText(me.username).then(() => alert('Copied'))),
     file, name, bio, save,
-    el('button', {className: 'link', textContent: 'Change password', onclick: password}),
+    el('button', {className: 'link', textContent: 'Settings', onclick: settings}),
     el('button', {className: 'link', textContent: 'Log out', onclick: () => confirm('Are you sure you want to log out?') && db.auth.signOut()}), nav(3));
 }
 async function friends() {
@@ -221,7 +221,7 @@ async function notes() {
 function password() {
   peer = 'password';
   const a = field('New password', 'password'), b = field('Confirm new password', 'password');
-  show(header('Change password', profile), a, b, btn('Save', async () => {
+  show(header('Change password', settings), a, b, btn('Save', async () => {
     if (a.value.length < 6 || a.value !== b.value) return alert('Use at least 6 characters, and make both fields match');
     if (!fail((await db.auth.updateUser({password: a.value})).error)) { alert('Password changed'); profile(); }
   }));
@@ -270,10 +270,28 @@ async function joinFromLink() {
   history.replaceState(null, '', location.pathname);
   if (!fail(error)) home();
 }
+async function settings() {
+  peer = 'settings';
+  const [b, p] = await Promise.all([db.from('blocks').select(), db.from('profiles').select()]);
+  if (fail(b.error || p.error) || peer !== 'settings') return;
+  const colors = el('div', {className: 'tray'}, ...['#e8a93a', '#4b8dff', '#a77bff', '#2ec4a0', '#ff6b6b'].map(c => el('button', {textContent: '●', style: 'font-size:24px;color:' + c, onclick: () => { keep('accent', c); accent(c); }})));
+  const blocked = b.data.map(x => el('div', {className: 'row'}, el('span', {textContent: p.data.find(u => u.id === x.blocked)?.name || 'User', dir: 'auto'}),
+    btn('Unblock', async () => { if (!fail((await db.from('blocks').delete().match({blocker: me.id, blocked: x.blocked})).error)) settings(); })));
+  const url = location.origin + location.pathname;
+  show(header('Settings', profile), el('div', {className: 'list'},
+    el('h2', {textContent: 'Accent color'}), colors,
+    el('h2', {textContent: 'Blocked users'}), ...(blocked.length ? blocked : [el('p', {textContent: 'Nobody is blocked'})]),
+    btn('Change password', password),
+    btn('Share Nano spark', () => navigator.share ? navigator.share({title: 'Nano spark', url}).catch(() => {}) : navigator.clipboard.writeText(url).then(() => alert('Link copied'))),
+    el('p', {textContent: 'Nano spark 1.0'})));
+}
 let box;
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const keep = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const walls = ['', 'linear-gradient(#06163a,#02050a)', 'linear-gradient(#2a1c05,#02050a)', 'linear-gradient(#1d0b33,#02050a)'];
+const stickers = ['🐉','🐱','🐶','🦊','🐼','🦁','🥳','😻','🤩','💯','👑','🚀','🌟','💐','🎂','☕'];
+const accent = c => { document.documentElement.style.setProperty('--g', c); };
+accent(load('accent', '#e8a93a'));
 function add(m) {
   if (box.querySelector(`[data-id="${m.id}"]`)) return;
   const d = el('div', {className: 'm' + (m.sender === me.id ? ' me' : '')});
@@ -288,7 +306,8 @@ function add(m) {
     d.append(media, time);
     db.storage.from('chat').createSignedUrl(m.file_path, 3600, media.tagName === 'A' ? {download: m.body} : undefined)
       .then(({data}) => { if (!data) return media.replaceWith('Could not load the file'); media[media.tagName === 'A' ? 'href' : 'src'] = data.signedUrl; });
-  } else if (m.poll) d.append(pollView(m), time);
+  } else if (stickers.includes(m.body)) d.append(el('div', {textContent: m.body, style: 'font-size:64px'}), time);
+  else if (m.poll) d.append(pollView(m), time);
   else if (/^https:\/\/maps\.google\.com\/\?q=-?[\d.]+,-?[\d.]+$/.test(m.body)) d.append(el('a', {textContent: '📍 View location', href: m.body, target: '_blank', rel: 'noopener', style: 'color:#fff'}), time);
   else d.append(m.body, time);
   const pin = el('button', {className: 'pin', textContent: '📌'});
@@ -348,14 +367,15 @@ async function chat(p) {
   const tray = el('div', {className: 'tray', hidden: true}, ...['😀','😂','😍','😊','😎','😢','😡','👍','👏','🙏','🔥','❤️','💙','🎉','✨','🌹'].map(c => el('button', {textContent: c, onclick: () => { text.value += c; }})));
   let onlyPins = false, wall = load('wall' + p.id, 0);
   box.style.background = walls[wall] || '';
-  const tools = el('div', {className: 'tray'}, btn('😊', () => tray.hidden = !tray.hidden),
+  const pack = el('div', {className: 'tray', hidden: true}, ...stickers.map(c => el('button', {textContent: c, style: 'font-size:28px', onclick: () => { pack.hidden = true; post({body: c}); }})));
+  const tools = el('div', {className: 'tray'}, btn('🐉', () => pack.hidden = !pack.hidden), btn('😊', () => tray.hidden = !tray.hidden),
     btn('📍', () => navigator.geolocation.getCurrentPosition(at => { if (peer === p && confirm('Send your current location?')) post({body: `https://maps.google.com/?q=${at.coords.latitude},${at.coords.longitude}`}); }, () => alert('Could not get your location. Check the permission.'))),
     btn('🔍', () => { find.hidden = !find.hidden; find.value = ''; filter(() => true); }),
     btn('📌 Pinned', () => { onlyPins = !onlyPins; filter(d => !onlyPins || d.classList.contains('pinned')); }),
     p.group ? btn('📊', () => { recorder?.stop(); newPoll(p); }) : '', btn('🎨', () => { wall = (wall + 1) % walls.length; box.style.background = walls[wall]; keep('wall' + p.id, wall); }));
   const back = () => { home(); recorder?.stop(); };
   show(el('div', {className: 'top', dir: 'ltr'}, el('button', {className: 'ico', textContent: '‹', onclick: back}), avatar(p), el('b', {textContent: p.name, dir: 'auto'}), el('button', {className: 'ico', textContent: '⋮', onclick: () => { recorder?.stop(); info(p); }})),
-    box, find, tray, tools, el('div', {className: 'top'}, clip, pick, text, mic, btn('➤', send)));
+    box, find, tray, pack, tools, el('div', {className: 'top'}, clip, pick, text, mic, btn('➤', send)));
   const q = db.from('messages').select();
   const {data, error} = await (p.group ? q.eq('room_id', p.id) : q.or(`and(sender.eq.${me.id},receiver.eq.${p.id}),and(sender.eq.${p.id},receiver.eq.${me.id})`))
     .order('id', {ascending: false}).limit(200);
