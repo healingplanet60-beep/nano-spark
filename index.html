@@ -120,6 +120,7 @@ function newGroup(people) {
     }));
 }
 async function info(p) {
+  if (p.group) return groupInfo(p);
   peer = 'info';
   const back = () => chat(p);
   if (p.group) {
@@ -225,6 +226,50 @@ function password() {
     if (!fail((await db.auth.updateUser({password: a.value})).error)) { alert('Password changed'); profile(); }
   }));
 }
+async function groupInfo(p) {
+  peer = 'info';
+  const [mb, pr] = await Promise.all([db.from('members').select().eq('room_id', p.id), db.from('profiles').select()]);
+  if (fail(mb.error || pr.error) || peer !== 'info') return;
+  const owner = p.owner === me.id, ids = mb.data.map(x => x.user_id);
+  const run = async q => { if (!fail((await q).error)) groupInfo(p); };
+  const row = (id, ...extra) => el('div', {className: 'row'}, el('span', {textContent: (who[id] || 'Member') + (id === p.owner ? ' 👑' : ''), dir: 'auto'}), ...extra);
+  const link = () => location.origin + location.pathname + '?join=' + p.invite;
+  show(header(p.name, () => chat(p)), el('div', {className: 'list'},
+    el('h2', {textContent: ids.length + ' members'}),
+    ...ids.map(id => owner && id !== me.id ? row(id, btn('Remove', () => confirm('Remove this member?') && run(db.from('members').delete().match({room_id: p.id, user_id: id})))) : row(id)),
+    ...(owner ? [el('h2', {className: 'g', textContent: 'Add members'}), ...pr.data.filter(x => !ids.includes(x.id)).map(x => row(x.id, btn('Add', () => run(db.rpc('add_member', {r: p.id, u: x.id})))))] : [])),
+    btn('Copy invite link', () => navigator.clipboard.writeText(link()).then(() => alert('Invite link copied'))),
+    owner ? btn('Reset invite link', async () => { const {data, error} = await db.rpc('reset_invite', {r: p.id}); if (!fail(error)) { p.invite = data; alert('The old link no longer works'); } }) : '',
+    btn('Leave group', async () => { if (confirm('Leave this group?') && !fail((await db.from('members').delete().match({room_id: p.id, user_id: me.id})).error)) home(); }));
+}
+function newPoll(p) {
+  peer = 'poll';
+  const q = field('Question'), opts = [1, 2, 3, 4].map(i => field('Option ' + i + (i > 2 ? ' (optional)' : '')));
+  show(header('New poll', () => chat(p)), q, ...opts, btn('Create', async () => {
+    const poll = opts.map(o => o.value.trim()).filter(Boolean);
+    if (!q.value.trim() || poll.length < 2) return alert('Enter a question and at least 2 options');
+    if (!fail((await db.from('messages').insert({sender: me.id, room_id: p.id, body: q.value.trim(), poll})).error)) chat(p);
+  }));
+}
+function pollView(m) {
+  const wrap = el('div', {}, el('b', {textContent: '📊 ' + m.body, dir: 'auto'}));
+  const list = el('div', {className: 'tray', style: 'flex-direction:column'}); wrap.append(list);
+  const draw = async () => {
+    const {data, error} = await db.from('votes').select().eq('message_id', m.id);
+    if (error) return;
+    list.replaceChildren(...m.poll.map((t, i) => btn(`${t} — ${data.filter(v => v.choice === i).length}${data.some(v => v.user_id === me.id && v.choice === i) ? ' ✓' : ''}`,
+      async () => { if (!fail((await db.from('votes').upsert({message_id: m.id, user_id: me.id, choice: i})).error)) draw(); })));
+  };
+  draw();
+  return wrap;
+}
+async function joinFromLink() {
+  const code = new URLSearchParams(location.search).get('join');
+  if (!code) return;
+  const {error} = await db.rpc('join_room', {code});
+  history.replaceState(null, '', location.pathname);
+  if (!fail(error)) home();
+}
 let box;
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const keep = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
@@ -243,7 +288,8 @@ function add(m) {
     d.append(media, time);
     db.storage.from('chat').createSignedUrl(m.file_path, 3600, media.tagName === 'A' ? {download: m.body} : undefined)
       .then(({data}) => { if (!data) return media.replaceWith('Could not load the file'); media[media.tagName === 'A' ? 'href' : 'src'] = data.signedUrl; });
-  } else if (/^https:\/\/maps\.google\.com\/\?q=-?[\d.]+,-?[\d.]+$/.test(m.body)) d.append(el('a', {textContent: '📍 View location', href: m.body, target: '_blank', rel: 'noopener', style: 'color:#fff'}), time);
+  } else if (m.poll) d.append(pollView(m), time);
+  else if (/^https:\/\/maps\.google\.com\/\?q=-?[\d.]+,-?[\d.]+$/.test(m.body)) d.append(el('a', {textContent: '📍 View location', href: m.body, target: '_blank', rel: 'noopener', style: 'color:#fff'}), time);
   else d.append(m.body, time);
   const pin = el('button', {className: 'pin', textContent: '📌'});
   const paint = () => { const on = load('pins', []).includes(m.id); d.classList.toggle('pinned', on); pin.style.opacity = on ? 1 : .35; };
@@ -306,7 +352,7 @@ async function chat(p) {
     btn('📍', () => navigator.geolocation.getCurrentPosition(at => { if (peer === p && confirm('Send your current location?')) post({body: `https://maps.google.com/?q=${at.coords.latitude},${at.coords.longitude}`}); }, () => alert('Could not get your location. Check the permission.'))),
     btn('🔍', () => { find.hidden = !find.hidden; find.value = ''; filter(() => true); }),
     btn('📌 Pinned', () => { onlyPins = !onlyPins; filter(d => !onlyPins || d.classList.contains('pinned')); }),
-    btn('🎨', () => { wall = (wall + 1) % walls.length; box.style.background = walls[wall]; keep('wall' + p.id, wall); }));
+    p.group ? btn('📊', () => { recorder?.stop(); newPoll(p); }) : '', btn('🎨', () => { wall = (wall + 1) % walls.length; box.style.background = walls[wall]; keep('wall' + p.id, wall); }));
   const back = () => { home(); recorder?.stop(); };
   show(el('div', {className: 'top', dir: 'ltr'}, el('button', {className: 'ico', textContent: '‹', onclick: back}), avatar(p), el('b', {textContent: p.name, dir: 'auto'}), el('button', {className: 'ico', textContent: '⋮', onclick: () => { recorder?.stop(); info(p); }})),
     box, find, tray, tools, el('div', {className: 'top'}, clip, pick, text, mic, btn('➤', send)));
@@ -337,7 +383,7 @@ else {
     const room = db.channel('online', {config: {presence: {key: me.id}}});
     room.on('presence', {event: 'sync'}, () => { online = new Set(Object.keys(room.presenceState())); })
       .subscribe(st => { if (st === 'SUBSCRIBED') room.track({}); });
-    home();
+    home(); joinFromLink();
   }));
 }
 </script></body></html>
