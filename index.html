@@ -45,7 +45,7 @@ const btn = (t, onclick) => el('button', {textContent: t, onclick});
 const avatar = p => el('img', {className: 'av', alt: '', src: p.avatar_url || 'data:image/gif;base64,R0lGODlhAQABAAAAACw='});
 const fail = error => { if (error) alert(error.message); return !!error; };
 
-const nav = on => el('nav', {}, ...[['Chats', () => home()], ['Friends', () => friends()], ['Notes', () => notes()], ['Profile', () => profile()]]
+const nav = on => el('nav', {}, ...[['💬 Chats', () => home()], ['👥 Friends', () => friends()], ['📝 Notes', () => notes()], ['👤 Profile', () => profile()]]
   .map(([t, go], i) => el('button', {textContent: t, className: i === on ? 'on' : '', onclick: go})));
 const header = (title, back) => el('div', {className: 'top', dir: 'ltr'}, el('button', {className: 'ico', textContent: '‹', onclick: back}), el('b', {textContent: title, dir: 'auto', style: 'text-align:center;margin-inline-end:36px'}));
 let seen; try { seen = localStorage.getItem('seen'); } catch {}
@@ -126,37 +126,35 @@ function newGroup(people) {
       if (!fail((await db.rpc('create_room', {title: title.value.trim(), ids})).error)) home();
     }));
 }
+const covers = ['linear-gradient(135deg,#06163a,#0d2f73)', 'linear-gradient(135deg,#2a1c05,#8f6519)', 'linear-gradient(135deg,#1d0b33,#4a2383)', 'linear-gradient(135deg,#03241e,#0e6b57)'];
+const banner = p => el('div', {style: `height:100px;border-radius:14px;flex-shrink:0;background:${covers[p.cover || 0]}`});
 async function info(p) {
   if (p.group) return groupInfo(p);
   peer = 'info';
-  const back = () => chat(p);
-  if (p.group) {
-    const {data, error} = await db.from('members').select().eq('room_id', p.id);
-    if (fail(error)) return;
-    show(header(p.name, back), el('div', {className: 'list'}, ...data.map(x => el('p', {textContent: who[x.user_id] || 'Member'}))),
-      btn('Leave group', async () => { if (confirm('Leave this group?') && !fail((await db.from('members').delete().match({room_id: p.id, user_id: me.id})).error)) home(); }));
-  } else {
-    const row = {blocker: me.id, blocked: p.id};
-    const {data, error} = await db.from('blocks').select().match(row);
-    if (fail(error)) return;
-    const pic = avatar(p); pic.classList.add('big');
-    show(header(p.name, back), chatExtras(p, info), pic,
-      btn('Report user', async () => {
-        const reason = prompt('Why are you reporting this user?')?.trim();
-        if (reason && !fail((await db.from('reports').insert({reporter: me.id, reported: p.id, reason: reason.slice(0, 500)})).error)) alert('Report sent');
-      }), el('p', {textContent: '@' + p.username}), el('p', {textContent: p.bio || ''}),
-      btn(data.length ? 'Unblock' : 'Block user', async () => {
-        const q = db.from('blocks');
-        if (!fail((await (data.length ? q.delete().match(row) : q.insert(row))).error)) info(p);
-      }));
-  }
+  const row = {blocker: me.id, blocked: p.id};
+  const {data, error} = await db.from('blocks').select().match(row);
+  if (fail(error) || peer !== 'info') return;
+  const pic = avatar(p); pic.classList.add('big'); pic.style.marginTop = '-65px';
+  show(header(p.name, () => chat(p)), banner(p), pic, el('h2', {textContent: p.name, dir: 'auto'}),
+    el('p', {textContent: '@' + p.username}), el('p', {textContent: p.bio || '', dir: 'auto'}),
+    p.joined ? el('p', {textContent: '📅 ' + new Date(p.joined).toLocaleDateString('en-GB')}) : '',
+    btn('Chat', () => chat(p)), chatExtras(p, info),
+    btn('Report user', async () => {
+      const reason = prompt('Why are you reporting this user?')?.trim();
+      if (reason && !fail((await db.from('reports').insert({reporter: me.id, reported: p.id, reason: reason.slice(0, 500)})).error)) alert('Report sent');
+    }),
+    btn(data.length ? 'Unblock' : 'Block user', async () => {
+      const q = db.from('blocks');
+      if (!fail((await (data.length ? q.delete().match(row) : q.insert(row))).error)) info(p);
+    }));
 }
 function profile() {
   peer = 'profile';
   const name = field('Full name', 'text', me.name), bio = field('About you', 'text', me.bio || ''), id = field('Spark ID', 'text', me.username), file = el('input', {type: 'file', accept: 'image/*'});
   const pic = avatar(me); pic.classList.add('big');
+  let cover = me.cover || 0; const top = banner(me);
   const save = btn('Save changes', async () => {
-    const change = {name: name.value.trim() || me.name, bio: bio.value, username: id.value.trim().toLowerCase()}, f = file.files[0];
+    const change = {name: name.value.trim() || me.name, bio: bio.value, username: id.value.trim().toLowerCase(), cover}, f = file.files[0];
     if (!/^[a-z_]\w{3,19}$/.test(change.username)) return alert('Spark ID: 4–20 letters, digits or _, not starting with a digit');
     if (f) {
       const path = me.id + '/avatar', store = db.storage.from('avatars');
@@ -165,7 +163,7 @@ function profile() {
     }
     if (!fail((await db.from('profiles').update(change).eq('id', me.id)).error)) { Object.assign(me, change); home(); }
   });
-  show(header('Profile', home), pic, el('h2', {textContent: me.name || ''}),
+  show(header('Profile', home), top, el('div', {className: 'tray'}, ...covers.map((c, i) => el('button', {style: 'width:44px;height:26px;background:' + c, onclick: () => { cover = i; top.style.background = c; }}))), pic, el('h2', {textContent: me.name || ''}),
     btn('Spark ID: ' + (me.username || '') + '  ⧉', () => navigator.clipboard.writeText(me.username).then(() => alert('Copied'))),
     file, name, id, bio, save, btn('My QR code', myQR),
     el('button', {className: 'link', textContent: 'Settings', onclick: settings}),
@@ -258,17 +256,27 @@ function password() {
 }
 async function groupInfo(p) {
   peer = 'info';
-  const [mb, pr] = await Promise.all([db.from('members').select().eq('room_id', p.id), db.from('profiles').select()]);
-  if (fail(mb.error || pr.error) || peer !== 'info') return;
-  const owner = p.owner === me.id, ids = mb.data.map(x => x.user_id);
+  const [mb, pr, rq] = await Promise.all([db.from('members').select().eq('room_id', p.id), db.from('profiles').select(), db.from('join_requests').select().eq('room_id', p.id)]);
+  if (fail(mb.error || pr.error || rq.error) || peer !== 'info') return;
+  const owner = p.owner === me.id, admin = owner || mb.data.some(x => x.user_id === me.id && x.admin), ids = mb.data.map(x => x.user_id);
   const run = async q => { if (!fail((await q).error)) groupInfo(p); };
-  const row = (id, ...extra) => el('div', {className: 'row'}, el('span', {textContent: (who[id] || 'Member') + (id === p.owner ? ' 👑' : ''), dir: 'auto'}), ...extra);
+  const name = id => pr.data.find(x => x.id === id)?.name || 'Member';
+  const row = (text, ...extra) => el('div', {className: 'row'}, el('span', {textContent: text, dir: 'auto'}), ...extra);
+  const member = x => {
+    const boss = x.user_id === p.owner, actions = [];
+    if (owner && !boss) actions.push(btn(x.admin ? 'Remove admin' : 'Make admin', () => run(db.rpc('set_admin', {r: p.id, u: x.user_id, on_: !x.admin}))));
+    if (x.user_id !== me.id && (owner || (admin && !boss && !x.admin))) actions.push(btn('✕', () => confirm('Remove this member?') && run(db.from('members').delete().match({room_id: p.id, user_id: x.user_id}))));
+    return row(name(x.user_id) + (boss ? ' 👑' : x.admin ? ' ⭐' : ''), ...actions);
+  };
   const link = () => location.origin + location.pathname + '?join=' + p.invite;
   show(header(p.name, () => chat(p)), el('div', {className: 'list'}, chatExtras(p, groupInfo),
-    el('h2', {textContent: ids.length + ' members'}), p.description ? el('p', {textContent: p.description, dir: 'auto'}) : '',
+    p.description ? el('p', {textContent: p.description, dir: 'auto'}) : '',
     owner ? btn('Edit group', () => editRoom(p)) : '',
-    ...ids.map(id => owner && id !== me.id ? row(id, btn('Remove', () => confirm('Remove this member?') && run(db.from('members').delete().match({room_id: p.id, user_id: id})))) : row(id)),
-    ...(owner ? [el('h2', {className: 'g', textContent: 'Add members'}), ...pr.data.filter(x => !ids.includes(x.id)).map(x => row(x.id, btn('Add', () => run(db.rpc('add_member', {r: p.id, u: x.id})))))] : [])),
+    owner ? btn(p.approval ? 'Join approval: on' : 'Join approval: off', async () => { if (!fail((await db.from('rooms').update({approval: !p.approval}).eq('id', p.id)).error)) { p.approval = !p.approval; groupInfo(p); } }) : '',
+    ...(rq.data.length ? [el('h2', {className: 'g', textContent: 'Join requests'}), ...rq.data.map(x => row(name(x.user_id),
+      btn('Accept', () => run(db.rpc('answer_request', {r: p.id, u: x.user_id, ok: true}))), btn('✕', () => run(db.rpc('answer_request', {r: p.id, u: x.user_id, ok: false})))))] : []),
+    el('h2', {textContent: ids.length + ' 👥'}), ...mb.data.map(member),
+    ...(admin ? [el('h2', {className: 'g', textContent: 'Add members'}), ...pr.data.filter(x => !ids.includes(x.id)).map(x => row(x.name, btn('Add', () => run(db.rpc('add_member', {r: p.id, u: x.id})))))] : [])),
     btn('Copy invite link', () => navigator.clipboard.writeText(link()).then(() => alert('Invite link copied'))),
     owner ? btn('Reset invite link', async () => { const {data, error} = await db.rpc('reset_invite', {r: p.id}); if (!fail(error)) { p.invite = data; alert('The old link no longer works'); } }) : '',
     btn('Leave group', async () => { if (confirm('Leave this group?') && !fail((await db.from('members').delete().match({room_id: p.id, user_id: me.id})).error)) home(); }));
@@ -304,9 +312,9 @@ async function joinFromLink() {
   }
   const code = new URLSearchParams(location.search).get('join');
   if (!code) return;
-  const {error} = await db.rpc('join_room', {code});
+  const {data, error} = await db.rpc('join_room', {code});
   history.replaceState(null, '', location.pathname);
-  if (!fail(error)) home();
+  if (!fail(error)) { if (data === 'pending') alert('Your request was sent to the group admins'); home(); }
 }
 async function settings() {
   peer = 'settings';
@@ -377,7 +385,7 @@ const walls = ['', 'linear-gradient(#06163a,#02050a)', 'linear-gradient(#2a1c05,
 const stickers = ['🐉','🐱','🐶','🦊','🐼','🦁','🥳','😻','🤩','💯','👑','🚀','🌟','💐','🎂','☕'];
 const accent = c => { document.documentElement.style.setProperty('--g', c); };
 accent(load('accent', '#e8a93a'));
-const AR = {"12 hours": "12 ساعة", "24 hours": "24 ساعة", "48 hours": "48 ساعة", "Until I delete it": "حتى أمسحها", "Share note": "نشر النوت", "Help": "المساعدة", "Privacy policy": "سياسة الخصوصية", "Terms of use": "شروط الاستخدام", "Light / dark mode": "الوضع الفاتح / الداكن", "Log out": "تسجيل الخروج", "Cancel": "إلغاء", "Are you sure you want to log out of your account?": "هل أنت متأكد أنك تريد تسجيل الخروج من حسابك؟", "Something went wrong": "حدث خطأ ما", "Try again": "إعادة المحاولة", "Loading...": "جاري التحميل...", "Please wait a moment": "يرجى الانتظار لحظة", "Start a chat: search for a name or Spark ID and tap it.": "لبدء محادثة: ابحث بالاسم أو Spark ID ودوس عليه.", "New group: tap + Group on the Chats page.": "لمجموعة جديدة: دوس + مجموعة في صفحة المحادثات.", "Pin a message: tap the small pin under it.": "لتثبيت رسالة: دوس الدبوس الصغير تحتها.", "Favorites, archive, mute and block: tap the three dots inside a chat.": "المفضلة والأرشيف والكتم والحظر: من النقط الثلاث داخل المحادثة.", "We store your email, name, Spark ID, profile picture, messages, files and notes on Supabase servers.": "نحفظ بريدك واسمك وSpark ID وصورتك ورسائلك وملفاتك والنوتات على سيرفرات Supabase.", "Your password is handled by Supabase Auth.": "كلمة المرور يتولاها نظام Supabase Auth.", "Messages are not end-to-end encrypted. The app owner can access stored data.": "الرسائل ليست مشفرة من طرف لطرف، ويمكن لمالك التطبيق الوصول للبيانات المحفوظة.", "Contact the app owner to ask for your account and data to be deleted.": "تواصل مع مالك التطبيق لطلب حذف حسابك وبياناتك.", "Be respectful. Do not harass, impersonate or spam people.": "احترم الآخرين. ممنوع المضايقة أو انتحال الشخصية أو الإزعاج.", "Do not share illegal content or content you have no right to share.": "ممنوع نشر محتوى غير قانوني أو لا تملك حق نشره.", "Accounts that break these rules may be removed.": "الحسابات المخالفة قد يتم حذفها.", "Chats": "المحادثات", "Profile": "الملف الشخصي", "Welcome to Nano spark": "مرحباً بك في Nano spark", "Connect, share and enjoy": "تواصل، شارك، واستمتع", "Your privacy matters": "خصوصيتك أولويتنا", "Your account and chats are password protected": "حسابك ومحادثاتك خلف كلمة مرور", "Everything in one place": "كل ما تحتاجه في مكان واحد", "Instant messages, groups and your own profile": "رسائل لحظية وملف شخصي خاص بك", "Next →": "التالي ←", "Full name": "الاسم الكامل", "Spark ID (e.g. nour_77)": "Spark ID (مثال: nour_77)", "Email": "البريد الإلكتروني", "Password": "كلمة المرور", "Confirm password": "تأكيد كلمة المرور", "Create account": "إنشاء حساب", "Log in": "تسجيل الدخول", "Enter your name, and a Spark ID of 4–20 letters, digits or _ that does not start with a digit": "اكتب الاسم، و Spark ID من 4 إلى 20 حرف إنجليزي أو رقم ولا يبدأ برقم", "Passwords do not match": "كلمتا المرور غير متطابقتين", "This email is already registered. Please log in.": "الإيميل ده متسجل قبل كده، استخدم تسجيل الدخول", "Too many attempts. Please try again later.": "محاولات كتير، أو تأكيد الإيميل لسه مفعّل في Supabase", "This Spark ID is probably taken. Try another one.": "غالباً Spark ID محجوز، جرّب غيره", "Password is too weak": "كلمة المرور ضعيفة", "Email is not accepted": "الإيميل مش مقبول", "Something went wrong": "حصل خطأ", "Check your email to confirm your account, then log in": "افتح بريدك وأكد الحساب ثم سجل الدخول", "Create a new account": "إنشاء حساب جديد", "Welcome back": "مرحباً بعودتك", "Join Nano spark": "أنشئ حسابك على Nano spark", "Log in to continue": "سجل الدخول للمتابعة", "Already have an account? Log in": "لديك حساب بالفعل؟ تسجيل الدخول", "No account? Create one": "ليس لديك حساب؟ إنشاء حساب", "Search chats or people": "ابحث عن محادثة أو مستخدم", "Group": "مجموعة", "No results": "لا توجد نتائج", "Search for a friend and start your first chat": "ابحث عن صاحبك وابدأ أول محادثة", "+ Group": "+ مجموعة", "Group name": "اسم المجموعة", "New group": "إنشاء مجموعة", "Create": "إنشاء", "Enter a group name and pick at least one person": "اكتب اسم المجموعة واختار شخص على الأقل", "Member": "عضو", "Leave group": "مغادرة المجموعة", "Leave this group?": "تغادر المجموعة؟", "Unblock": "إلغاء الحظر", "Block user": "حظر المستخدم", "About you": "نبذة عنك", "Save changes": "حفظ التعديلات", "Copied": "تم النسخ", "Log out": "تسجيل الخروج", "Are you sure you want to log out?": "هل أنت متأكد أنك تريد تسجيل الخروج؟", "Could not load the file": "تعذر تحميل الملف", "Type a message...": "اكتب رسالة...", "Cannot send (one of you may be blocked)": "لا يمكن الإرسال (ممكن يكون فيه حظر)", "Maximum size is 10 MB": "أقصى حجم 10 ميجا", "📷 Photo": "📷 صورة", "Allow the browser to use your microphone": "اسمح للمتصفح باستخدام الميكروفون", "🎤 Voice message": "🎤 رسالة صوتية", "⏹ Send": "⏹ إرسال", "Check your internet connection and the Supabase settings.": "ضع رابط ومفتاح Supabase داخل الملف، وتأكد من الاتصال بالإنترنت.", "Your project settings": "ضع بيانات مشروعك هنا", "Friends": "الأصدقاء", "Notes": "النوتات", "Settings": "الإعدادات", "Add": "إضافة", "Chat": "محادثة", "Accept": "قبول", "Cancel request": "إلغاء الطلب", "Find people by name or Spark ID": "ابحث بالاسم أو Spark ID", "Search to add your first friend": "ابحث وأضف أول صديق", "Write a note...": "اكتب نوت...", "Share for 24 hours": "نشر لمدة 24 ساعة", "Visible to everyone (otherwise friends only)": "ظاهر للجميع (وإلا للأصدقاء فقط)", "Delete": "مسح", "🤍 Like": "🤍 إعجاب", "❤️ Liked": "❤️ أعجبك", "↩ Reply": "↩ رد", "Change password": "تغيير كلمة المرور", "New password": "كلمة المرور الجديدة", "Confirm new password": "تأكيد كلمة المرور الجديدة", "Save": "حفظ", "Accent color": "لون التطبيق", "Blocked users": "المحظورون", "Nobody is blocked": "لا يوجد محظورين", "Share Nano spark": "مشاركة التطبيق", "All": "الكل", "★ Favorites": "★ المفضلة", "Archived": "المؤرشفة", "☆ Add to favorites": "☆ إضافة للمفضلة", "★ Remove favorite": "★ إزالة من المفضلة", "Archive chat": "أرشفة المحادثة", "Unarchive": "إلغاء الأرشفة", "🔕 Mute": "🔕 كتم", "🔔 Unmute": "🔔 إلغاء الكتم", "🖼 Shared media": "🖼 الوسائط المشتركة", "Shared media": "الوسائط المشتركة", "My QR code": "كود QR الخاص بي", "📌 Pinned": "📌 المثبتة", "Search in this chat": "ابحث في المحادثة", "Add members": "إضافة أعضاء", "Remove": "حذف", "Copy invite link": "نسخ رابط الدعوة", "Reset invite link": "تغيير رابط الدعوة", "New poll": "استطلاع جديد", "Question": "السؤال", "Saved messages": "الرسائل المحفوظة", "Edit group": "تعديل المجموعة", "Description": "الوصف", "Report user": "إبلاغ عن المستخدم", "🌐 العربية": "🌐 English"};
+const AR = {"💬 Chats": "💬 المحادثات", "👥 Friends": "👥 الأصدقاء", "📝 Notes": "📝 النوتات", "👤 Profile": "👤 الملف الشخصي", "Block user": "حظر المستخدم", "Make admin": "تعيين مشرف", "Remove admin": "إلغاء الإشراف", "Join approval: on": "الموافقة على الانضمام: مفعلة", "Join approval: off": "الموافقة على الانضمام: متوقفة", "Join requests": "طلبات الانضمام", "Leave group": "مغادرة المجموعة", "Your request was sent to the group admins": "تم إرسال طلبك لمشرفي المجموعة", "Report sent": "تم إرسال البلاغ", "Invite link copied": "تم نسخ رابط الدعوة", "12 hours": "12 ساعة", "24 hours": "24 ساعة", "48 hours": "48 ساعة", "Until I delete it": "حتى أمسحها", "Share note": "نشر النوت", "Help": "المساعدة", "Privacy policy": "سياسة الخصوصية", "Terms of use": "شروط الاستخدام", "Light / dark mode": "الوضع الفاتح / الداكن", "Log out": "تسجيل الخروج", "Cancel": "إلغاء", "Are you sure you want to log out of your account?": "هل أنت متأكد أنك تريد تسجيل الخروج من حسابك؟", "Something went wrong": "حدث خطأ ما", "Try again": "إعادة المحاولة", "Loading...": "جاري التحميل...", "Please wait a moment": "يرجى الانتظار لحظة", "Start a chat: search for a name or Spark ID and tap it.": "لبدء محادثة: ابحث بالاسم أو Spark ID ودوس عليه.", "New group: tap + Group on the Chats page.": "لمجموعة جديدة: دوس + مجموعة في صفحة المحادثات.", "Pin a message: tap the small pin under it.": "لتثبيت رسالة: دوس الدبوس الصغير تحتها.", "Favorites, archive, mute and block: tap the three dots inside a chat.": "المفضلة والأرشيف والكتم والحظر: من النقط الثلاث داخل المحادثة.", "We store your email, name, Spark ID, profile picture, messages, files and notes on Supabase servers.": "نحفظ بريدك واسمك وSpark ID وصورتك ورسائلك وملفاتك والنوتات على سيرفرات Supabase.", "Your password is handled by Supabase Auth.": "كلمة المرور يتولاها نظام Supabase Auth.", "Messages are not end-to-end encrypted. The app owner can access stored data.": "الرسائل ليست مشفرة من طرف لطرف، ويمكن لمالك التطبيق الوصول للبيانات المحفوظة.", "Contact the app owner to ask for your account and data to be deleted.": "تواصل مع مالك التطبيق لطلب حذف حسابك وبياناتك.", "Be respectful. Do not harass, impersonate or spam people.": "احترم الآخرين. ممنوع المضايقة أو انتحال الشخصية أو الإزعاج.", "Do not share illegal content or content you have no right to share.": "ممنوع نشر محتوى غير قانوني أو لا تملك حق نشره.", "Accounts that break these rules may be removed.": "الحسابات المخالفة قد يتم حذفها.", "Chats": "المحادثات", "Profile": "الملف الشخصي", "Welcome to Nano spark": "مرحباً بك في Nano spark", "Connect, share and enjoy": "تواصل، شارك، واستمتع", "Your privacy matters": "خصوصيتك أولويتنا", "Your account and chats are password protected": "حسابك ومحادثاتك خلف كلمة مرور", "Everything in one place": "كل ما تحتاجه في مكان واحد", "Instant messages, groups and your own profile": "رسائل لحظية وملف شخصي خاص بك", "Next →": "التالي ←", "Full name": "الاسم الكامل", "Spark ID (e.g. nour_77)": "Spark ID (مثال: nour_77)", "Email": "البريد الإلكتروني", "Password": "كلمة المرور", "Confirm password": "تأكيد كلمة المرور", "Create account": "إنشاء حساب", "Log in": "تسجيل الدخول", "Enter your name, and a Spark ID of 4–20 letters, digits or _ that does not start with a digit": "اكتب الاسم، و Spark ID من 4 إلى 20 حرف إنجليزي أو رقم ولا يبدأ برقم", "Passwords do not match": "كلمتا المرور غير متطابقتين", "This email is already registered. Please log in.": "الإيميل ده متسجل قبل كده، استخدم تسجيل الدخول", "Too many attempts. Please try again later.": "محاولات كتير، أو تأكيد الإيميل لسه مفعّل في Supabase", "This Spark ID is probably taken. Try another one.": "غالباً Spark ID محجوز، جرّب غيره", "Password is too weak": "كلمة المرور ضعيفة", "Email is not accepted": "الإيميل مش مقبول", "Something went wrong": "حصل خطأ", "Check your email to confirm your account, then log in": "افتح بريدك وأكد الحساب ثم سجل الدخول", "Create a new account": "إنشاء حساب جديد", "Welcome back": "مرحباً بعودتك", "Join Nano spark": "أنشئ حسابك على Nano spark", "Log in to continue": "سجل الدخول للمتابعة", "Already have an account? Log in": "لديك حساب بالفعل؟ تسجيل الدخول", "No account? Create one": "ليس لديك حساب؟ إنشاء حساب", "Search chats or people": "ابحث عن محادثة أو مستخدم", "Group": "مجموعة", "No results": "لا توجد نتائج", "Search for a friend and start your first chat": "ابحث عن صاحبك وابدأ أول محادثة", "+ Group": "+ مجموعة", "Group name": "اسم المجموعة", "New group": "إنشاء مجموعة", "Create": "إنشاء", "Enter a group name and pick at least one person": "اكتب اسم المجموعة واختار شخص على الأقل", "Member": "عضو", "Leave group": "مغادرة المجموعة", "Leave this group?": "تغادر المجموعة؟", "Unblock": "إلغاء الحظر", "Block user": "حظر المستخدم", "About you": "نبذة عنك", "Save changes": "حفظ التعديلات", "Copied": "تم النسخ", "Log out": "تسجيل الخروج", "Are you sure you want to log out?": "هل أنت متأكد أنك تريد تسجيل الخروج؟", "Could not load the file": "تعذر تحميل الملف", "Type a message...": "اكتب رسالة...", "Cannot send (one of you may be blocked)": "لا يمكن الإرسال (ممكن يكون فيه حظر)", "Maximum size is 10 MB": "أقصى حجم 10 ميجا", "📷 Photo": "📷 صورة", "Allow the browser to use your microphone": "اسمح للمتصفح باستخدام الميكروفون", "🎤 Voice message": "🎤 رسالة صوتية", "⏹ Send": "⏹ إرسال", "Check your internet connection and the Supabase settings.": "ضع رابط ومفتاح Supabase داخل الملف، وتأكد من الاتصال بالإنترنت.", "Your project settings": "ضع بيانات مشروعك هنا", "Friends": "الأصدقاء", "Notes": "النوتات", "Settings": "الإعدادات", "Add": "إضافة", "Chat": "محادثة", "Accept": "قبول", "Cancel request": "إلغاء الطلب", "Find people by name or Spark ID": "ابحث بالاسم أو Spark ID", "Search to add your first friend": "ابحث وأضف أول صديق", "Write a note...": "اكتب نوت...", "Share for 24 hours": "نشر لمدة 24 ساعة", "Visible to everyone (otherwise friends only)": "ظاهر للجميع (وإلا للأصدقاء فقط)", "Delete": "مسح", "🤍 Like": "🤍 إعجاب", "❤️ Liked": "❤️ أعجبك", "↩ Reply": "↩ رد", "Change password": "تغيير كلمة المرور", "New password": "كلمة المرور الجديدة", "Confirm new password": "تأكيد كلمة المرور الجديدة", "Save": "حفظ", "Accent color": "لون التطبيق", "Blocked users": "المحظورون", "Nobody is blocked": "لا يوجد محظورين", "Share Nano spark": "مشاركة التطبيق", "All": "الكل", "★ Favorites": "★ المفضلة", "Archived": "المؤرشفة", "☆ Add to favorites": "☆ إضافة للمفضلة", "★ Remove favorite": "★ إزالة من المفضلة", "Archive chat": "أرشفة المحادثة", "Unarchive": "إلغاء الأرشفة", "🔕 Mute": "🔕 كتم", "🔔 Unmute": "🔔 إلغاء الكتم", "🖼 Shared media": "🖼 الوسائط المشتركة", "Shared media": "الوسائط المشتركة", "My QR code": "كود QR الخاص بي", "📌 Pinned": "📌 المثبتة", "Search in this chat": "ابحث في المحادثة", "Add members": "إضافة أعضاء", "Remove": "حذف", "Copy invite link": "نسخ رابط الدعوة", "Reset invite link": "تغيير رابط الدعوة", "New poll": "استطلاع جديد", "Question": "السؤال", "Saved messages": "الرسائل المحفوظة", "Edit group": "تعديل المجموعة", "Description": "الوصف", "Report user": "إبلاغ عن المستخدم", "🌐 العربية": "🌐 English"};
 const ar = load('lang', 'en') === 'ar';
 const tr = t => (ar && AR[String(t).trim()]) || t;
 if (ar) {
